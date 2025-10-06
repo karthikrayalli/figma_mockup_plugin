@@ -1,0 +1,350 @@
+<div style="font-family: Inter, sans-serif; padding: 12px; width: 800px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+    <h3 style="margin:0;">Single Image Mockup</h3>
+    <div style="display:flex; gap:12px; align-items:center;">
+      <label style="font-size:12px;">Template:
+        <select id="template" style="margin-left:4px;">
+          <option value="macbook">MacBook</option>
+          <option value="iphone">iPhone</option>
+          <option value="multiphone">Multi Phone</option>
+        </select>
+      </label>
+      <label>w
+        <select id="width" style="margin-left:4px;">
+          <option value="800">800</option>
+          <option value="1200">1200</option>
+          <option value="1500" selected>1500</option>
+          <option value="3000">3000</option>
+        </select>
+      </label>
+      <label style="display:flex; align-items:center; gap:6px; font-size:12px;">
+        <input id="lock" type="checkbox" checked /> Lock to rect
+      </label>
+    </div>
+  </div>
+
+  <div style="display:flex; gap:16px;">
+    <div style="flex:1;">
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+        <input id="baseFile" type="file" accept="image/png, image/jpeg, image/webp" />
+        <button id="clearBase" style="height:28px;">Clear</button>
+      </div>
+      <div id="stageWrap" style="position:relative; border:1px solid #ddd; border-radius:8px; background:#ffffff; height:520px; display:flex; align-items:center; justify-content:center; overflow:hidden;">
+        <canvas id="stage" width="1200" height="800" style="max-width:100%; max-height:100%; background:transparent;"></canvas>
+        <button id="pickScreen" title="Add screen image" style="position:absolute; left:50%; top:40%; transform:translate(-50%, -50%); width:56px; height:56px; border-radius:28px; border:1px solid #ccc; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,0.08); font-size:28px; cursor:pointer;">+</button>
+        <input id="screenFile" type="file" accept="image/png, image/jpeg, image/webp" style="display:none;" />
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
+        <span style="font-size:12px; color:#444;">Zoom</span>
+        <input id="zoom" type="range" min="10" max="300" value="100" style="flex:1;">
+        <button id="fit" style="height:28px;">Fit</button>
+        <button id="reset" style="height:28px;">Reset</button>
+      </div>
+      <div style="margin-top:8px; color:#666; font-size:12px;">Tip: Click the green area to choose your design, then drag to pan and use Zoom to scale inside the screen. Apply inserts the full image into Figma. Reference: <a href="https://mockup-plugin.ls.graphics/" target="_blank">Mockup Plugin</a>.</div>
+    </div>
+    <div style="width:160px; display:flex; flex-direction:column; gap:8px;">
+      <label style="font-size:12px; color:#444;">Screen rect (px)</label>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12px;">
+        <label>x <input id="rectX" type="number" value="360" style="width:66px;"></label>
+        <label>y <input id="rectY" type="number" value="150" style="width:66px;"></label>
+        <label>w <input id="rectW" type="number" value="480" style="width:66px;"></label>
+        <label>h <input id="rectH" type="number" value="300" style="width:66px;"></label>
+      </div>
+      <button id="applyRect" style="height:28px;">Update area</button>
+
+      <div style="height:1px; background:#e5e5e5; margin:8px 0;"></div>
+      <button id="apply" disabled style="height:36px;">Apply to Figma</button>
+      <button id="cancel" style="height:32px;">Close</button>
+    </div>
+  </div>
+</div>
+<script>
+const templateSelect = document.getElementById('template');
+const widthSelect = document.getElementById('width');
+const baseInput = document.getElementById('baseFile');
+const clearBaseBtn = document.getElementById('clearBase');
+const pickScreenBtn = document.getElementById('pickScreen');
+const screenInput = document.getElementById('screenFile');
+const applyBtn = document.getElementById('apply');
+const cancelBtn = document.getElementById('cancel');
+const applyRectBtn = document.getElementById('applyRect');
+const zoomSlider = document.getElementById('zoom');
+const fitBtn = document.getElementById('fit');
+const resetBtn = document.getElementById('reset');
+const lockCheckbox = document.getElementById('lock');
+
+const rectX = document.getElementById('rectX');
+const rectY = document.getElementById('rectY');
+const rectW = document.getElementById('rectW');
+const rectH = document.getElementById('rectH');
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+
+let baseBitmap = null; // ImageBitmap
+let screenBitmap = null; // ImageBitmap
+let currentCompositeBytes = null; // Uint8Array
+
+// Positioning state for screen image
+let imgScale = 1; // multiplier
+let imgOffsetX = 0; // px inside rect
+let imgOffsetY = 0; // px inside rect
+let isDragging = false;
+let dragStart = { x: 0, y: 0 };
+let offsetStart = { x: 0, y: 0 };
+
+function resetCanvas() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  currentCompositeBytes = null;
+  applyBtn.disabled = true;
+}
+
+function getScreenRect() {
+  return {
+    x: parseInt(rectX.value || '0', 10),
+    y: parseInt(rectY.value || '0', 10),
+    w: parseInt(rectW.value || '0', 10),
+    h: parseInt(rectH.value || '0', 10)
+  };
+}
+
+// Mockup image URLs - replace these with actual high-quality mockup images
+const MOCKUP_IMAGES = {
+  macbook: {
+    url: 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=1400&h=900&fit=crop&crop=center',
+    screenRect: { x: 360, y: 150, w: 480, h: 300 }
+  },
+  iphone: {
+    url: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=800&h=1200&fit=crop&crop=center',
+    screenRect: { x: 200, y: 200, w: 400, h: 600 }
+  },
+  multiphone: {
+    url: 'https://images.unsplash.com/photo-1556656793-08538906a9f8?w=1200&h=800&fit=crop&crop=center',
+    screenRect: { x: 450, y: 200, w: 200, h: 350 }
+  }
+};
+
+async function loadMockupImage(templateType) {
+  const mockup = MOCKUP_IMAGES[templateType];
+  if (!mockup) throw new Error(`Unknown template: ${templateType}`);
+  const response = await fetch(mockup.url);
+  const blob = await response.blob();
+  const bitmap = await createImageBitmap(blob);
+  return { bmp: bitmap, screenX: mockup.screenRect.x, screenY: mockup.screenRect.y, screenW: mockup.screenRect.w, screenH: mockup.screenRect.h };
+}
+
+// Fallback canvas drawing function (kept as backup)
+async function drawDefaultMacbook() {
+  const w = 1400;
+  const h = 900;
+  const off = new OffscreenCanvas(w, h);
+  const c = off.getContext('2d');
+  c.clearRect(0, 0, w, h);
+  const bezelX = Math.round(w * 0.18);
+  const bezelY = Math.round(h * 0.10);
+  const bezelW = Math.round(w * 0.64);
+  const bezelH = Math.round(h * 0.44);
+  c.fillStyle = '#222831';
+  c.beginPath();
+  c.roundRect(bezelX, bezelY, bezelW, bezelH, 18);
+  c.fill();
+  const notchW = 56, notchH = 16;
+  c.fillStyle = '#14181f';
+  c.fillRect(bezelX + bezelW/2 - notchW/2, bezelY + 8, notchW, notchH);
+  const innerPad = 20;
+  const screenRect = { x: bezelX + innerPad, y: bezelY + innerPad + notchH, w: bezelW - innerPad * 2, h: bezelH - innerPad * 2 - notchH };
+  c.fillStyle = '#ccff00';
+  c.fillRect(screenRect.x, screenRect.y, screenRect.w, screenRect.h);
+  const baseY = bezelY + bezelH + 30;
+  c.fillStyle = '#2e3a46';
+  c.beginPath();
+  c.roundRect(bezelX - 60, baseY, bezelW + 120, 120, 14);
+  c.fill();
+  const bmp = await off.convertToBlob({ type: 'image/png' }).then(b => createImageBitmap(b));
+  return { bmp, screenX: screenRect.x, screenY: screenRect.y, screenW: screenRect.w, screenH: screenRect.h };
+}
+
+function setPickVisible(visible) {
+  pickScreenBtn.style.display = visible ? 'block' : 'none';
+}
+
+async function fileToBitmap(file) {
+  const buf = await file.arrayBuffer();
+  const blob = new Blob([new Uint8Array(buf)]);
+  const bitmap = await createImageBitmap(blob);
+  return bitmap;
+}
+
+function fitCover() {
+  const { w, h } = getScreenRect();
+  if (!screenBitmap) return;
+  imgScale = Math.max(w / screenBitmap.width, h / screenBitmap.height);
+  imgOffsetX = 0;
+  imgOffsetY = 0;
+  zoomSlider.value = Math.round(imgScale * 100);
+}
+
+function resetPositioning() {
+  imgScale = 1;
+  imgOffsetX = 0;
+  imgOffsetY = 0;
+  zoomSlider.value = 100;
+}
+
+function drawComposite() {
+  if (!baseBitmap) { resetCanvas(); return; }
+  canvas.width = baseBitmap.width;
+  canvas.height = baseBitmap.height;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(baseBitmap, 0, 0);
+
+  const { x, y, w, h } = getScreenRect();
+
+  if (screenBitmap) {
+    const drawW = screenBitmap.width * imgScale;
+    const drawH = screenBitmap.height * imgScale;
+    const locked = !!lockCheckbox.checked;
+    const dx = x + (w - drawW) / 2 + (locked ? 0 : imgOffsetX);
+    const dy = y + (h - drawH) / 2 + (locked ? 0 : imgOffsetY);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.drawImage(screenBitmap, dx, dy, drawW, drawH);
+    ctx.restore();
+  }
+
+  canvas.toBlob(async (blob) => {
+    if (!blob) return;
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    currentCompositeBytes = buf;
+    applyBtn.disabled = false;
+  }, 'image/png');
+
+  setPickVisible(!screenBitmap);
+  pickScreenBtn.style.left = (x + w/2) + 'px';
+  pickScreenBtn.style.top = (y + h/2) + 'px';
+}
+
+// Canvas interactions: hover, click, drag-pan
+function canvasPointFromEvent(evt) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  return { x: (evt.clientX - rect.left) * scaleX, y: (evt.clientY - rect.top) * scaleY };
+}
+
+canvas.addEventListener('mousemove', (e) => {
+  const p = canvasPointFromEvent(e);
+  const r = getScreenRect();
+  const inside = p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+  canvas.style.cursor = (inside && screenBitmap) ? (isDragging ? 'grabbing' : 'grab') : (inside ? 'pointer' : 'default');
+  if (isDragging && screenBitmap) {
+    imgOffsetX = offsetStart.x + (p.x - dragStart.x);
+    imgOffsetY = offsetStart.y + (p.y - dragStart.y);
+    drawComposite();
+  }
+});
+
+canvas.addEventListener('mousedown', (e) => {
+  const p = canvasPointFromEvent(e);
+  const r = getScreenRect();
+  const inside = p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+  if (!inside) return;
+  if (!screenBitmap) { screenInput.click(); return; }
+  if (lockCheckbox.checked) return; // disable dragging when locked
+  isDragging = true;
+  dragStart = p;
+  offsetStart = { x: imgOffsetX, y: imgOffsetY };
+});
+
+window.addEventListener('mouseup', () => { isDragging = false; });
+
+baseInput.addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  baseBitmap = null;
+  screenBitmap = null;
+  resetCanvas();
+  if (!file) { drawComposite(); return; }
+  baseBitmap = await fileToBitmap(file);
+  const bw = baseBitmap.width, bh = baseBitmap.height;
+  rectX.value = Math.round(bw * 0.39).toString();
+  rectY.value = Math.round(bh * 0.34).toString();
+  rectW.value = Math.round(bw * 0.30).toString();
+  rectH.value = Math.round(bh * 0.20).toString();
+  resetPositioning();
+  drawComposite();
+});
+
+async function loadTemplate(templateType) {
+  try {
+    const def = await loadMockupImage(templateType);
+    baseBitmap = def.bmp;
+    rectX.value = def.screenX.toString();
+    rectY.value = def.screenY.toString();
+    rectW.value = def.screenW.toString();
+    rectH.value = def.screenH.toString();
+    resetPositioning();
+    drawComposite();
+  } catch (error) {
+    console.error('Failed to load template:', error);
+    const def = await drawDefaultMacbook();
+    baseBitmap = def.bmp;
+    rectX.value = def.screenX.toString();
+    rectY.value = def.screenY.toString();
+    rectW.value = def.screenW.toString();
+    rectH.value = def.screenH.toString();
+    resetPositioning();
+    drawComposite();
+  }
+}
+
+templateSelect.addEventListener('change', async (e) => {
+  const template = e.target.value;
+  screenBitmap = null;
+  await loadTemplate(template);
+});
+
+clearBaseBtn.addEventListener('click', async () => {
+  baseInput.value = '';
+  screenInput.value = '';
+  screenBitmap = null;
+  await loadTemplate(templateSelect.value);
+});
+
+pickScreenBtn.addEventListener('click', () => screenInput.click());
+
+screenInput.addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  screenBitmap = null;
+  if (!file) { drawComposite(); return; }
+  screenBitmap = await fileToBitmap(file);
+  fitCover();
+  resetPositioning();
+  drawComposite();
+});
+
+applyRectBtn.addEventListener('click', () => { fitCover(); drawComposite(); });
+
+zoomSlider.addEventListener('input', () => {
+  if (!screenBitmap) return;
+  imgScale = Math.max(0.1, parseInt(zoomSlider.value, 10) / 100);
+  drawComposite();
+});
+
+fitBtn.addEventListener('click', () => { fitCover(); drawComposite(); });
+resetBtn.addEventListener('click', () => { resetPositioning(); drawComposite(); });
+
+applyBtn.addEventListener('click', () => {
+  if (!currentCompositeBytes) return;
+  const width = parseInt(widthSelect.value, 10) || 1500;
+  parent.postMessage({ pluginMessage: { type: 'insert-mockup-image', width, bytes: Array.from(currentCompositeBytes) } }, '*');
+});
+
+cancelBtn.addEventListener('click', () => {
+  parent.postMessage({ pluginMessage: { type: 'cancel' } }, '*');
+});
+
+// Initial default state
+(async () => { await loadTemplate('macbook'); })();
+</script>
